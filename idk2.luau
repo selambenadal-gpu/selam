@@ -206,12 +206,93 @@ local service = setmetatable({}, {
 
 local StreamBuffer
 do
-	local filename = "StreamBuffer"
+	local SB = {}
+	SB.__index = SB
 
-	StreamBuffer = loadstring(
-		game:HttpGet("https://raw.githubusercontent.com/luau/SomeHub/main/" .. filename .. ".luau", true),
-		filename
-	)()
+	local function ensure(self, needed)
+		local cap = buffer.len(self.buf)
+		if needed <= cap then
+			return
+		end
+
+		local newCap = cap < 16 and 16 or cap
+		while newCap < needed do
+			newCap *= 2
+		end
+
+		local newBuf = buffer.create(newCap) -- Luau buffer.create zero-filled döner
+		if self.len > 0 then
+			buffer.copy(newBuf, 0, self.buf, 0, self.len)
+		end
+		self.buf = newBuf
+	end
+
+	function SB.new(capacity)
+		local cap = math.max(16, math.floor(tonumber(capacity) or 16))
+		return setmetatable({
+			buf = buffer.create(cap),
+			len = 0,
+		}, SB)
+	end
+
+	function SB:allocRegion(size)
+		size = math.floor(tonumber(size) or 0)
+		local offset = self.len
+		local needed = offset + size
+		ensure(self, needed)
+		self.len = needed
+		return offset
+	end
+
+	function SB:reserve(additional)
+		additional = math.floor(tonumber(additional) or 0)
+		ensure(self, self.len + additional)
+	end
+
+	function SB:writeu8(v)
+		local o = self:allocRegion(1)
+		buffer.writeu8(self.buf, o, v)
+	end
+
+	function SB:writeu16(v)
+		local o = self:allocRegion(2)
+		buffer.writeu16(self.buf, o, v)
+	end
+
+	function SB:writeu32(v)
+		local o = self:allocRegion(4)
+		buffer.writeu32(self.buf, o, v)
+	end
+
+	function SB:writei32(v)
+		local o = self:allocRegion(4)
+		buffer.writei32(self.buf, o, v)
+	end
+
+	function SB:writestring(s)
+		s = tostring(s or "")
+		local n = #s
+		local o = self:allocRegion(n)
+		if n > 0 then
+			buffer.writestring(self.buf, o, s)
+		end
+	end
+
+	function SB:writeLenString(s)
+		s = tostring(s or "")
+		local n = #s
+		local o = self:allocRegion(4 + n)
+		buffer.writeu32(self.buf, o, n)
+		if n > 0 then
+			buffer.writestring(self.buf, o + 4, s)
+		end
+	end
+
+	function SB:tostring()
+		return buffer.readstring(self.buf, 0, self.len)
+	end
+
+	StreamBuffer = SB
 end
 
 local global_container
