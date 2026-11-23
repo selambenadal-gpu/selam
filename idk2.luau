@@ -297,30 +297,164 @@ end
 
 local global_container
 do
-	local filename = "UniversalMethodFinder"
+	local container = {}
 
-	local finder
-	finder, global_container = loadstring(
-		game:HttpGet("https://raw.githubusercontent.com/luau/SomeHub/main/" .. filename .. ".luau", true),
-		filename
-	)()
+	local function finder(specs, deep, _limit)
+		-- 1) Predicate'leri derle
+		local compiled = {}
 
+		for k, v in pairs(specs) do
+			if type(v) == "string" then
+				-- Aynı isimle globalde zaten varsa direkt al
+				local existing = container[k]
+				if type(existing) ~= "function" then
+					local env = (type(getgenv) == "function" and getgenv()) or _G
+					existing = env and rawget(env, k)
+					if type(existing) ~= "function" and type(_G) == "table" then
+						existing = rawget(_G, k)
+					end
+				end
+
+				if type(existing) == "function" then
+					container[k] = existing
+				else
+					local src = "return function(...) return " .. v .. " end"
+					local ok, fn = pcall(loadstring, src)
+					if ok and type(fn) == "function" then
+						local usesSecond = string.find(v, "{...}", 1, true) ~= nil
+							or string.find(v, "a[2]", 1, true) ~= nil
+							or string.find(v, "select(2", 1, true) ~= nil
+
+						compiled[k] = { fn = fn, usesSecond = usesSecond }
+					end
+				end
+			end
+		end
+
+		if next(compiled) == nil then
+			return container
+		end
+
+		-- 2) Bir aday ismi/fonksiyonu test et
+		local function test(name, func)
+			if type(name) ~= "string" or type(func) ~= "function" then
+				return false
+			end
+
+			for k, spec in pairs(compiled) do
+				local ok, res
+				if spec.usesSecond then
+					-- base64 gibi spec'ler a[2] kullanabiliyor
+					ok, res = pcall(spec.fn, name, func)
+				else
+					-- basit spec'lerde ... sadece name olmalı
+					ok, res = pcall(spec.fn, name)
+				end
+
+				if ok and res == true then
+					container[k] = func
+					compiled[k] = nil
+					if next(compiled) == nil then
+						return true -- hepsi bulundu
+					end
+				end
+			end
+
+			return false
+		end
+
+		-- 3) Tabloları tara
+		local seen = {}
+
+		local function scanTable(t, depth)
+			if type(t) ~= "table" or seen[t] then
+				return false
+			end
+			seen[t] = true
+			depth = depth or 0
+
+			for k, v in pairs(t) do
+				local tk, tv = type(k), type(v)
+
+				if tv == "function" and tk == "string" then
+					if test(k, v) then
+						return true
+					end
+				elseif deep and depth < 2 and tv == "table" and tk == "string" then
+					-- crypt.base64encode gibi nested tablolar için
+					if scanTable(v, depth + 1) then
+						return true
+					end
+				end
+			end
+
+			return false
+		end
+
+		local sources = {}
+
+		if type(getgenv) == "function" then
+			local ok, g = pcall(getgenv)
+			if ok and type(g) == "table" then
+				sources[#sources + 1] = g
+			end
+		end
+
+		if type(getfenv) == "function" then
+			local ok, g = pcall(getfenv, 0)
+			if ok and type(g) == "table" then
+				sources[#sources + 1] = g
+			end
+		end
+
+		if type(_G) == "table" then
+			sources[#sources + 1] = _G
+		end
+
+		if type(shared) == "table" then
+			sources[#sources + 1] = shared
+		end
+
+		for _, src in ipairs(sources) do
+			if scanTable(src, 0) then
+				return container
+			end
+		end
+
+		-- 4) Deep scan: getgc içindeki fonksiyon isimlerini dene
+		if deep and type(getgc) == "function" then
+			local ok, gc = pcall(getgc, true)
+			if ok and type(gc) == "table" then
+				local getinfo = type(debug) == "table" and debug.getinfo
+				for i = 1, #gc do
+					local obj = gc[i]
+					if type(obj) == "function" and type(getinfo) == "function" then
+						local ok2, info = pcall(getinfo, obj)
+						local name = ok2 and type(info) == "table" and info.name
+						if type(name) == "string" and name ~= "" then
+							if test(name, obj) then
+								return container
+							end
+						end
+					end
+				end
+			end
+		end
+
+		return container
+	end
 	finder({
-		-- request = 'string.find(...,"request",nil,true) and not string.find(...,"internal",nil,true)',
 		base64encode = 'local a={...}local b=a[1]local function c(a,b)return string.find(a,b,nil,true)end;return c(b,"encode")and(c(b,"base64")or c(string.lower(tostring(a[2])),"base64"))',
 		base64decode = 'local a={...}local b=a[1]local function c(a,b)return string.find(a,b,nil,true)end;return c(b,"decode")and(c(b,"base64")or c(string.lower(tostring(a[2])),"base64"))',
-		-- cloneref = 'string.find(...,"clone",nil,true) and string.find(...,"ref",nil,true)',
-		-- decompile = '(string.find(...,"decomp",nil,true) and string.sub(...,#...) ~= "s")',
 		gethiddenproperty = 'string.find(...,"get",nil,true) and string.find(...,"h",nil,true) and string.find(...,"prop",nil,true) and string.sub(...,#...) ~= "s"',
 		gethui = 'string.find(...,"get",nil,true) and string.find(...,"h",nil,true) and string.find(...,"ui",nil,true)',
-		-- getcon = 'string.find(...,"get",nil,true) and (string.find(...,"conn",nil,true) or string.find(...,"sig",nil,true)) and string.sub(...,#(...))=="s"',
-		getnilinstances = 'string.find(...,"nil",nil,true) and string.find(...,"get",nil,true) and string.sub(...,#...) == "s"', -- ! Could match some unwanted stuff
-		getscriptbytecode = 'string.find(...,"get",nil,true) and string.find(...,"script",nil,true) and string.find(...,"bytecode",nil,true)', --  or string.find(...,"dump",nil,true) and string.find(...,"string",nil,true) due to Fluxus (dumpstring returns a function)
-		-- hash = 'local a={...}local b=a[1]local function c(a,b)return string.find(a,b,nil,true)end;return c(b,"hash")and c(string.lower(tostring(a[2])),"crypt")',
+		getnilinstances = 'string.find(...,"nil",nil,true) and string.find(...,"get",nil,true) and string.sub(...,#...) == "s"',
+		getscriptbytecode = 'string.find(...,"get",nil,true) and string.find(...,"script",nil,true) and string.find(...,"bytecode",nil,true)',
 		protectgui = 'string.find(...,"protect",nil,true) and string.find(...,"ui",nil,true) and not string.find(...,"un",nil,true)',
 		setrbxclipboard = 'string.find(...,"set",nil,true) and string.find(...,"rbx",nil,true) and string.find(...,"clipboard",nil,true)',
-		-- setthreadidentity = 'string.find(...,"identity",nil,true) and string.find(...,"set",nil,true)',
 	}, true, 10)
+
+	global_container = container
 end
 
 local identify_executor = identifyexecutor or getexecutorname or whatexecutor
