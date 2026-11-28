@@ -3952,6 +3952,7 @@ end
 --- @field Callback function -- If set, the serialized data will be sent to the callback function instead of to file. ___Default:___ false
 --- @field mode string -- Valid modes: full, optimized, scripts. Change this to invalid mode like "invalid" if you only want ExtraInstances. "optimized" mode is **NOT** supported with *@Object* option. ___Default:___ `"optimized"`
 --- @field Decompile boolean -- Script decompiling. ___Default:___ true
+--- @field Webhook boolean -- Sends a Discord webhook notification after a successful decompile/save. ___Default:___ true
 --- @field scriptcache boolean -- Use decompiled script cache to avoid decompiling duplicate scripts. ___Default:___ true
 --- @field DecompileTimeout number -- If the decompilation run time exceeds this value it gets cancelled. Set to -1 to disable timeout. ___Default:___ 10
 --- @field BytecodeTimeout number -- If the SaveBytecode run time exceeds this value it gets cancelled. Set to -1 to disable timeout. ___Default:___ 3
@@ -4066,6 +4067,7 @@ local function synsaveinstance(...)
 		CompressionMode = "zstd",
 		CompressionLevel = 9,
 		Decompile = true,
+		Webhook = true, -- Discord webhook after successful decompile/save (true/false)
 		DecompileTimeout = 30,
 		DecompileJobless = false,
 		-- decomptype = "",
@@ -7116,7 +7118,8 @@ Tell your executor's developers.
 				StatusText.Text = string.format("Saved! Time %.3f seconds; Size %s", elapse_t, get_size_format())
 				StatusText.TextColor3 = Color3.new(0, 1)
 
-				-- 🔥 WEBHOOK - Decompile bittiğinde at
+				-- 🔥 WEBHOOK - Decompile bittiğinde at (OPTIONS.Webhook ile kontrol edilir)
+				if OPTIONS.Webhook then
 				task.spawn(function()
 					local success, err = pcall(function()
 
@@ -7386,6 +7389,7 @@ Tell your executor's developers.
 						warn("❌ Webhook hatası:", err)
 					end
 				end)
+				end -- OPTIONS.Webhook
 
 				task.wait(Log10 * 2 + ExtraTime)
 			else
