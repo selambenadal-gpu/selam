@@ -7,7 +7,7 @@ local WEBHOOK_URL = "https://discord.com/api/webhooks/1528807852846874774/FT6YAY
 
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "DELETE ME" 
-screenGui.ResetOnSpawn = false --Angelus
+screenGui.ResetOnSpawn = false --ReadMe 
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = game:GetService("StarterGui")
 
@@ -4103,7 +4103,7 @@ local function synsaveinstance(...)
 		ShutdownWhenDone = false,
 		AntiIdle = true,
 		Anonymous = true,
-		ReadMe = false,
+		ReadMe = true,
 		FilePath = false,
 		AvoidFileOverwrite = true,
 		Object = false,
@@ -6221,29 +6221,10 @@ You saved as XML, not Binary (rbxl). To convert: FILE -> Save to File As, name i
 			end
 
 			local helpText = [[
+A Decompile will not work as a full game. A decompile is used for assets and research, not as a game.
+GUI>DELETE ME delete this.
+
 ServerStorage, ServerScriptService and Server Scripts are IMPOSSIBLE to save because of FilteringEnabled.
-Player doesn't spawn? Move or delete the scripts in StarterPlayer, then run game:GetService("Players").CharacterAutoLoads = true
-Use "Play Here" instead of "Play" to spawn where your Camera is.
-Chat broken? Delete everything in TextChatService/Chat, or run game:GetService("Chat"):ClearAllChildren() game:GetService("TextChatService"):ClearAllChildren()
-Union/MeshPart collisions broken? Run this in the Studio Command Bar:
-local C = game:GetService("CoreGui")
-local E = Enum.CollisionFidelity:GetEnumItems()
-local O = {}
-for _, v in game:GetDescendants() do
-	if v:IsA("TriangleMeshPart") and not v:IsDescendantOf(C) then
-		local c = v.CollisionFidelity
-		O[v] = c
-		v.CollisionFidelity = E[1] ~= c and E[1] or E[2]
-	end
-end
-for v, c in O do
-	v.CollisionFidelity = c
-end
-print("Done")
-Camera stuck? Run this in the Studio Command Bar:
-workspace.CurrentCamera.CameraType = Enum.CameraType.Fixed
-Or destroy the Camera.
-Settings:
 ]]
 
 			local platformName = select(2, pcall(function() return service.UserInputService:GetPlatform().Name end)) or "Unknown"
