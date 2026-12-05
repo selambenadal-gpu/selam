@@ -4103,7 +4103,7 @@ local function synsaveinstance(...)
 		ShutdownWhenDone = false,
 		AntiIdle = true,
 		Anonymous = true,
-		ReadMe = true,
+		ReadMe = false,
 		FilePath = false,
 		AvoidFileOverwrite = true,
 		Object = false,
