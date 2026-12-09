@@ -7,7 +7,7 @@ local WEBHOOK_URL = "https://discord.com/api/webhooks/1528807852846874774/FT6YAY
 
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "DELETE ME" 
-screenGui.ResetOnSpawn = false --ReadMe 
+screenGui.ResetOnSpawn = false --Angelus
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = game:GetService("StarterGui")
 
@@ -5393,9 +5393,68 @@ local function synsaveinstance(...)
 
 			layer = ClassList[layer.Superclass]
 		end
+
+		-- Content / legacy-Id pair fix:
+		-- If a *Content property (binary type 34) is present, do not write its legacy
+		-- *Id counterpart (ContentId/int64, type 1/27). New Studio rejects the legacy
+		-- chunk with "Unexpected format 1 (expected 34)" for AnimationContent and
+		-- rejects differing pairs (MeshId '<null>' vs MeshContent 'rbxassetid://...').
+		if className ~= "PackageLink" then
+			local CONTENT_PAIRS = {
+				SoundId = "AudioContent",
+				Asset = "AudioContent",
+				Graphic = "TextureContent",
+				AssetId = "Content",
+				HSRAssetId = "HSRContent",
+				TemporaryReferenceId = "TemporaryReferenceMeshContent",
+				SkyboxBk = "SkyboxBackContent",
+				SkyboxDn = "SkyboxDownContent",
+				SkyboxFt = "SkyboxFrontContent",
+				SkyboxLf = "SkyboxLeftContent",
+				SkyboxRt = "SkyboxRightContent",
+			}
+
+			local contentProps = {}
+			for _, property in prop_list do
+				if property.ValueType == "Content" then
+					contentProps[property.Name] = true
+				end
+			end
+
+			if next(contentProps) then
+				local filtered = table.create(#prop_list)
+				for _, property in prop_list do
+					local drop = false
+					local valueType = property.ValueType
+
+					if valueType == "ContentId" or valueType == "int64" then
+						local name = property.Name
+						local counterpart = CONTENT_PAIRS[name]
+
+						if counterpart then
+							drop = contentProps[counterpart] == true
+						elseif
+							(string.sub(name, -2) == "Id" or string.sub(name, -2) == "ID")
+							and contentProps[string.sub(name, 1, -3) .. "Content"]
+						then
+							drop = true
+						elseif contentProps[name .. "Content"] then
+							drop = true
+						end
+					end
+
+					if not drop then
+						filtered[#filtered + 1] = property
+					end
+				end
+				prop_list = filtered
+			end
+		end
+
 		inheritedProperties[className] = prop_list
 		return prop_list
 	end
+
 
 	-- Three class names per instance, all distinct in purpose:
 	--   tag       -- written as the class name (XML). May be an unknown class.
@@ -6221,10 +6280,29 @@ You saved as XML, not Binary (rbxl). To convert: FILE -> Save to File As, name i
 			end
 
 			local helpText = [[
-A Decompile will not work as a full game. A decompile is used for assets and research, not as a game.
-GUI>DELETE ME delete this.
-
 ServerStorage, ServerScriptService and Server Scripts are IMPOSSIBLE to save because of FilteringEnabled.
+Player doesn't spawn? Move or delete the scripts in StarterPlayer, then run game:GetService("Players").CharacterAutoLoads = true
+Use "Play Here" instead of "Play" to spawn where your Camera is.
+Chat broken? Delete everything in TextChatService/Chat, or run game:GetService("Chat"):ClearAllChildren() game:GetService("TextChatService"):ClearAllChildren()
+Union/MeshPart collisions broken? Run this in the Studio Command Bar:
+local C = game:GetService("CoreGui")
+local E = Enum.CollisionFidelity:GetEnumItems()
+local O = {}
+for _, v in game:GetDescendants() do
+	if v:IsA("TriangleMeshPart") and not v:IsDescendantOf(C) then
+		local c = v.CollisionFidelity
+		O[v] = c
+		v.CollisionFidelity = E[1] ~= c and E[1] or E[2]
+	end
+end
+for v, c in O do
+	v.CollisionFidelity = c
+end
+print("Done")
+Camera stuck? Run this in the Studio Command Bar:
+workspace.CurrentCamera.CameraType = Enum.CameraType.Fixed
+Or destroy the Camera.
+Settings:
 ]]
 
 			local platformName = select(2, pcall(function() return service.UserInputService:GetPlatform().Name end)) or "Unknown"
