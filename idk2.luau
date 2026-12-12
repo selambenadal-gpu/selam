@@ -7139,6 +7139,619 @@ Tell your executor's developers.
 
 	elapse_t = os.clock()
 
+    	--// GAME-SPECIFIC PRE-SAVE (BGSI / PS99)
+	do
+		local function waitForFlags(flags)
+			while true do
+				local allDone = true
+				for _, v in pairs(flags) do
+					if not v.done then
+						allDone = false
+						break
+					end
+				end
+				if allDone then break end
+				task.wait(1)
+			end
+		end
+
+		local function runBGSI_Pets()
+			local Players = game:GetService("Players")
+			local RS = game:GetService("ReplicatedStorage")
+			local Workspace = game:GetService("Workspace")
+
+			local lp = Players.LocalPlayer
+			local pg = lp:WaitForChild("PlayerGui")
+
+			local Remote = require(RS:WaitForChild("Shared"):WaitForChild("Framework"):WaitForChild("Network"):WaitForChild("Remote"))
+			local PetsData = require(RS:WaitForChild("Shared"):WaitForChild("Data"):WaitForChild("Pets"))
+
+			local FOLDER_NAME = "Pets"
+			local INCLUDE_NORMAL = true
+			local INCLUDE_SHINY = true
+			local INCLUDE_MYTHIC = false
+
+			local REQUEST_DELAY = 0.12
+			local ROUND_DELAY = 6
+			local REQUEST_COOLDOWN = 6
+			local READY_TIMEOUT = 25
+			local MAX_MISSING_RETRIES = 2
+			local MAX_REQUEST_ATTEMPTS = 5
+			local PRINT_EVERY = 25
+
+			local out = Workspace:FindFirstChild(FOLDER_NAME)
+			if not out then
+				out = Instance.new("Folder")
+				out.Name = FOLDER_NAME
+				out.Parent = Workspace
+			end
+
+			local normalFolder = out:FindFirstChild("Normal") or Instance.new("Folder")
+			normalFolder.Name = "Normal"
+			normalFolder.Parent = out
+
+			local shinyFolder = out:FindFirstChild("Shiny") or Instance.new("Folder")
+			shinyFolder.Name = "Shiny"
+			shinyFolder.Parent = out
+
+			local function variantFolder(kind)
+				return (kind == "Shiny") and shinyFolder or normalFolder
+			end
+
+			local function safeName(s)
+				return (tostring(s):gsub("[/\\\\]", "_"))
+			end
+
+			local wanted = {}
+			local wantedKeys = {}
+			local doneMap = {}
+			local missingCount = {}
+			local requestCount = {}
+			local lastRequest = {}
+			local pendingAck = {}
+
+			local function addKey(kind, petName)
+				local key = kind .. "/" .. petName
+				if not wanted[key] then
+					wanted[key] = { kind = kind, petName = petName }
+					table.insert(wantedKeys, key)
+				end
+			end
+
+			local names = {}
+			for name, _ in pairs(PetsData) do
+				if type(name) == "string" and not name:match("^_") then
+					table.insert(names, name)
+				end
+			end
+			table.sort(names)
+
+			for _, name in ipairs(names) do
+				if INCLUDE_NORMAL then addKey("Normal", name) end
+				if INCLUDE_SHINY  then addKey("Shiny", name) end
+				if INCLUDE_MYTHIC then
+					if INCLUDE_NORMAL then addKey("Normal", name .. " Mythic") end
+					if INCLUDE_SHINY  then addKey("Shiny", name .. " Mythic") end
+				end
+			end
+
+			print(("[Pets] Hedef key: %d (interleaved) | Mevcut Normal=%d Shiny=%d"):format(
+				#wantedKeys, #normalFolder:GetChildren(), #shinyFolder:GetChildren()
+			))
+
+			local function parseKey(key)
+				return string.match(key, "^(.-)/(.*)$")
+			end
+
+			local function waitReady(model, timeout)
+				local t0 = os.clock()
+				while model.Parent do
+					local needed = model:GetAttribute("Descendants")
+					if type(needed) == "number" then
+						if #model:GetDescendants() >= needed then
+							return true
+						end
+					elseif (os.clock() - t0) > 2 and #model:GetDescendants() > 0 then
+						return true
+					end
+					if (os.clock() - t0) > timeout then
+						return #model:GetDescendants() > 0
+					end
+					task.wait(0.1)
+				end
+				return false
+			end
+
+			local function alreadyCloned(key)
+				local info = wanted[key]
+				local kind, petName
+				if info then kind, petName = info.kind, info.petName else kind, petName = parseKey(key) end
+				if not kind or not petName then return false end
+				return variantFolder(kind):FindFirstChild(safeName(petName)) ~= nil
+			end
+
+			local function storeClone(key, sourceModel)
+				local kind, petName = parseKey(key)
+				if not kind or not petName then return false end
+				local folder = variantFolder(kind)
+				local nm = safeName(petName)
+				if folder:FindFirstChild(nm) then return true end
+				local ok, clone = pcall(function() return sourceModel:Clone() end)
+				if not ok or not clone then
+					warn("[Pets] Clone hatası:", key, clone)
+					return false
+				end
+				clone.Name = nm
+				clone:SetAttribute("SourceKey", key)
+				clone:SetAttribute("PetName", petName)
+				clone:SetAttribute("Variant", kind)
+				clone.Parent = folder
+				return true
+			end
+
+			local transfers = pg:WaitForChild("PetModelTransfers", 30)
+			if not transfers then
+				warn("[Pets] PetModelTransfers bulunamadı!")
+			end
+
+			local function handleTransfer(model)
+				if not model or not model.Parent then return end
+				local key = model.Name
+				if doneMap[key] and alreadyCloned(key) then return end
+				if not waitReady(model, READY_TIMEOUT) then return end
+				if storeClone(key, model) then
+					doneMap[key] = true
+					if pendingAck[key] then
+						pcall(function() Remote:FireServer("PetModelReceived", key) end)
+						pendingAck[key] = nil
+					end
+					local nN = #normalFolder:GetChildren()
+					local nS = #shinyFolder:GetChildren()
+					if ((nN + nS) % 100) == 0 then
+						print(("[Pets] Progress WS: Normal=%d Shiny=%d Total=%d"):format(nN, nS, nN + nS))
+					end
+				end
+			end
+
+			if transfers then
+				transfers.ChildAdded:Connect(function(child)
+					task.spawn(handleTransfer, child)
+				end)
+				for _, child in ipairs(transfers:GetChildren()) do
+					task.spawn(handleTransfer, child)
+				end
+			end
+
+			pcall(function()
+				Remote:Event("PetModelMissing"):Connect(function(key)
+					if type(key) ~= "string" then return end
+					if wanted[key] and not doneMap[key] then
+						missingCount[key] = (missingCount[key] or 0) + 1
+						pendingAck[key] = nil
+						if missingCount[key] >= MAX_MISSING_RETRIES then
+							doneMap[key] = true
+							print("[Pets] Missing:", key)
+						end
+					end
+				end)
+			end)
+
+			local function requestKey(key)
+				pendingAck[key] = true
+				lastRequest[key] = os.clock()
+				requestCount[key] = (requestCount[key] or 0) + 1
+				local ok, err = pcall(function()
+					Remote:FireServer("RequestPetModel", key)
+				end)
+				if not ok then
+					pendingAck[key] = nil
+					warn("[Pets] RequestPetModel hata:", key, err)
+					return false
+				end
+				return true
+			end
+
+			local rounds = 0
+			while true do
+				rounds += 1
+				local total, completed, missingFinal, gaveUp, sent = 0, 0, 0, 0, 0
+
+				for _, key in ipairs(wantedKeys) do
+					total += 1
+					if alreadyCloned(key) then doneMap[key] = true end
+
+					if doneMap[key] then
+						completed += 1
+						if (missingCount[key] or 0) >= MAX_MISSING_RETRIES and not alreadyCloned(key) then
+							missingFinal += 1
+						end
+					else
+						local missN = missingCount[key] or 0
+						local reqN = requestCount[key] or 0
+						if missN >= MAX_MISSING_RETRIES or reqN >= MAX_REQUEST_ATTEMPTS then
+							doneMap[key] = true
+							completed += 1
+							missingFinal += 1
+							gaveUp += 1
+							if reqN >= MAX_REQUEST_ATTEMPTS and missN < MAX_MISSING_RETRIES then
+								print("[Pets] Vazgeçildi (cevap yok): " .. key)
+							end
+						else
+							local last = lastRequest[key]
+							if not last or (os.clock() - last) >= REQUEST_COOLDOWN then
+								if requestKey(key) then
+									sent += 1
+									if (sent % PRINT_EVERY) == 0 then
+										local nN = #normalFolder:GetChildren()
+										local nS = #shinyFolder:GetChildren()
+										print(("[Pets] Sent=%d | WS Normal=%d Shiny=%d | Last=%s"):format(sent, nN, nS, key))
+									end
+									task.wait(REQUEST_DELAY)
+								end
+							end
+						end
+					end
+				end
+
+				local nN = #normalFolder:GetChildren()
+				local nS = #shinyFolder:GetChildren()
+				print(string.format(
+					"[Pets] Round %d | Done=%d/%d missing=%d gaveUp=%d | WS Normal=%d Shiny=%d | Sent=%d",
+					rounds, completed, total, missingFinal, gaveUp, nN, nS, sent
+				))
+
+				if total > 0 and completed >= total then
+					print(string.format(
+						"[Pets] TAMAMLANDI. Normal=%d Shiny=%d Toplam=%d Missing/GaveUp=%d",
+						nN, nS, nN + nS, missingFinal
+					))
+					break
+				end
+
+				task.wait(ROUND_DELAY)
+			end
+		end
+
+		local function runPS99_PetModelsAndMachines()
+			local Players = game:GetService("Players")
+			local RS = game:GetService("ReplicatedStorage")
+			local Workspace = game:GetService("Workspace")
+
+			local lp = Players.LocalPlayer
+			local Network = require(RS:WaitForChild("Library"):WaitForChild("Client"):WaitForChild("Network"))
+
+			local DirectoryRoot = nil
+			pcall(function()
+				DirectoryRoot = require(RS:WaitForChild("Library"):WaitForChild("Directory"))
+			end)
+
+			local pg = lp:WaitForChild("PlayerGui", 99999999)
+			local flags = { pets = {done=false}, machines = {done=false} }
+
+			task.spawn(function()
+				local ok, err = pcall(function()
+					local FOLDER_NAME = "PetModels"
+					local BATCH_SIZE = 16
+					local BATCH_DELAY = 0.25
+					local ROUND_DELAY = 15
+					local READY_TIMEOUT = 30
+					local ONLY_CATEGORIES = {}
+
+					local PetDirectory = (type(DirectoryRoot) == "table" and DirectoryRoot.Pets) or {}
+
+					local function getCategory(name, data)
+						local lk = string.lower(name)
+						if type(data) == "table" then
+							if data.titanic or data.Titanic then return "Titanic" end
+							if data.huge or data.Huge then return "Huge" end
+							if data.gargantuan or data.Gargantuan or data.garg or data.Garg then return "Gargantuan" end
+						end
+						if lk:find("titanic") then return "Titanic" end
+						if lk:find("gargantuan") then return "Gargantuan" end
+						if lk:find("^huge ") or lk:find(" huge") then return "Huge" end
+						return "Normal"
+					end
+
+					local function isWanted(name, data)
+						if next(ONLY_CATEGORIES) == nil then return true end
+						return ONLY_CATEGORIES[getCategory(name, data)] == true
+					end
+
+					local function isReady(model)
+						local size = model:GetAttribute("Size")
+						return type(size) == "number" and size <= #model:GetDescendants()
+					end
+
+					local function waitReady(model, timeout)
+						local t0 = os.clock()
+						while not isReady(model) do
+							if not model.Parent then return false end
+							if os.clock() - t0 > timeout then return false end
+							task.wait(0.1)
+						end
+						return true
+					end
+
+					local old = Workspace:FindFirstChild(FOLDER_NAME)
+					if old then old:Destroy() end
+					local out = Instance.new("Folder")
+					out.Name = FOLDER_NAME
+					out.Parent = Workspace
+
+					local container = pg:WaitForChild("_PETMODELS", 30)
+					if not container then
+						warn("[PetModels] _PETMODELS bulunamadı, yine de istek gönderilecek.")
+					end
+
+					local function ensurePetFolder(petName)
+						local f = out:FindFirstChild(petName)
+						if not f then
+							f = Instance.new("Folder")
+							f.Name = petName
+							f.Parent = out
+						end
+						return f
+					end
+
+					local function cloneVariant(containerModel, variantName, petFolder)
+						if petFolder:FindFirstChild(variantName) then return true end
+						local holder = containerModel:FindFirstChild("Holder") or containerModel
+						local src = holder:FindFirstChild(variantName)
+						if not src then return false end
+						local c = src:Clone()
+						c.Name = variantName
+						c.Parent = petFolder
+						return true
+					end
+
+					local function processModel(containerModel)
+						if not containerModel or not containerModel.Parent then return end
+						local petName = containerModel.Name
+						local data = PetDirectory[petName]
+						if data == nil or not isWanted(petName, data) then return end
+						if not waitReady(containerModel, READY_TIMEOUT) then
+							warn("[PetModels] Ready timeout:", petName)
+							return
+						end
+						local petFolder = ensurePetFolder(petName)
+						cloneVariant(containerModel, "Pet", petFolder)
+						cloneVariant(containerModel, "Golden", petFolder)
+					end
+
+					if container then
+						container.ChildAdded:Connect(function(child)
+							task.spawn(processModel, child)
+						end)
+						for _, child in ipairs(container:GetChildren()) do
+							task.spawn(processModel, child)
+						end
+					end
+
+					local allNames = {}
+					for k, v in pairs(PetDirectory) do
+						if type(k) == "string" and not k:match("^_") and isWanted(k, v) then
+							table.insert(allNames, k)
+						end
+					end
+					table.sort(allNames)
+					print("[PetModels] Hedef pet sayısı:", #allNames)
+
+					while true do
+						local missing = {}
+						for _, name in ipairs(allNames) do
+							local petFolder = out:FindFirstChild(name)
+							local hasPet = petFolder and petFolder:FindFirstChild("Pet")
+							local inContainer = container and container:FindFirstChild(name)
+							if not inContainer and not hasPet then
+								table.insert(missing, name)
+							end
+						end
+
+						local wsCount = #out:GetChildren()
+						local containerCount = container and #container:GetChildren() or 0
+						print(string.format("[PetModels] WS=%d Container=%d Missing=%d", wsCount, containerCount, #missing))
+
+						if #missing == 0 then
+							local allDone = true
+							for _, name in ipairs(allNames) do
+								local pf = out:FindFirstChild(name)
+								if not (pf and pf:FindFirstChild("Pet")) then
+									allDone = false
+									break
+								end
+							end
+							if allDone then
+								print("[PetModels] Tamamlandı. Toplam:", #out:GetChildren())
+								break
+							end
+						end
+
+						local batches = 0
+						for i = 1, #missing, BATCH_SIZE do
+							local batch = {}
+							for j = i, math.min(i + BATCH_SIZE - 1, #missing) do
+								batch[#batch + 1] = missing[j]
+							end
+							Network.Fire("PetModels_Get", batch)
+							batches += 1
+							task.wait(BATCH_DELAY)
+						end
+
+						if batches > 0 then
+							print(string.format("[PetModels] %d batch gönderildi, %ds bekleniyor...", batches, ROUND_DELAY))
+						end
+						task.wait(ROUND_DELAY)
+					end
+				end)
+				if not ok then warn("[PetModels] hata:", err) end
+				flags.pets.done = true
+			end)
+
+			task.spawn(function()
+				local ok, err = pcall(function()
+					local FOLDER_NAME = "MachineScreens"
+					local REQUEST_DELAY = 0.15
+					local REQUEST_COOLDOWN = 5
+					local ROUND_DELAY = 10
+					local ONLY_SCREENS = {}
+
+					local function isWanted(name)
+						if next(ONLY_SCREENS) == nil then return true end
+						return ONLY_SCREENS[name] == true
+					end
+
+					local old = Workspace:FindFirstChild(FOLDER_NAME)
+					if old then old:Destroy() end
+					local out = Instance.new("Folder")
+					out.Name = FOLDER_NAME
+					out.Parent = Workspace
+
+					local container = pg:WaitForChild("_MACHINES", 99999999)
+					if not container then
+						warn("[MachineScreens] _MACHINES bulunamadı.")
+						return
+					end
+
+					local function getScreenNames()
+						local set = {}
+						local raw = container:GetAttribute("Screens") or ""
+						for name in string.gmatch(raw, "[^,]+") do
+							name = string.match(name, "^%s*(.-)%s*$") or name
+							if name ~= "" then set[name] = true end
+						end
+						for _, child in ipairs(container:GetChildren()) do
+							if child:IsA("ScreenGui") then set[child.Name] = true end
+						end
+						local names = {}
+						for name in pairs(set) do
+							if isWanted(name) then names[#names + 1] = name end
+						end
+						table.sort(names)
+						return names
+					end
+
+					local function hasClone(screenName)
+						return out:FindFirstChild(screenName) ~= nil
+					end
+
+					local function cloneScreen(screenGui)
+						if not screenGui or not screenGui:IsA("ScreenGui") then return end
+						local screenName = screenGui.Name
+						if not isWanted(screenName) then return end
+						if hasClone(screenName) then return end
+						local ok2, clone = pcall(function() return screenGui:Clone() end)
+						if not ok2 or not clone then
+							warn("[MachineScreens] Clone hatası:", screenName, clone)
+							return
+						end
+						if hasClone(screenName) then clone:Destroy() return end
+						clone.Name = screenName
+						clone.Parent = out
+						print("[MachineScreens] Klonlandı:", screenName)
+					end
+
+					container.ChildAdded:Connect(function(child)
+						if child:IsA("ScreenGui") then
+							task.spawn(cloneScreen, child)
+						end
+					end)
+					for _, child in ipairs(container:GetChildren()) do
+						if child:IsA("ScreenGui") then
+							task.spawn(cloneScreen, child)
+						end
+					end
+
+					local lastRequest = {}
+					while true do
+						local allNames = getScreenNames()
+						local missing = {}
+						for _, name in ipairs(allNames) do
+							local inContainer = container:FindFirstChild(name)
+							local cloned = hasClone(name)
+							if not cloned and not inContainer then
+								missing[#missing + 1] = name
+							elseif inContainer and not cloned then
+								task.spawn(cloneScreen, inContainer)
+							end
+						end
+
+						local containerCount = 0
+						for _, c in ipairs(container:GetChildren()) do
+							if c:IsA("ScreenGui") then containerCount += 1 end
+						end
+
+						print(string.format(
+							"[MachineScreens] WS=%d Container=%d Target=%d Missing=%d",
+							#out:GetChildren(), containerCount, #allNames, #missing
+						))
+
+						local allDone = #allNames > 0
+						for _, name in ipairs(allNames) do
+							if not hasClone(name) then allDone = false break end
+						end
+						if allDone then
+							print("[MachineScreens] Tamamlandı. Toplam:", #out:GetChildren())
+							break
+						end
+
+						local sent = 0
+						for _, name in ipairs(missing) do
+							local last = lastRequest[name]
+							if not last or (os.clock() - last) >= REQUEST_COOLDOWN then
+								lastRequest[name] = os.clock()
+								Network.Fire("MachineScreens_Get", name)
+								sent += 1
+								task.wait(REQUEST_DELAY)
+							end
+						end
+
+						if sent > 0 then
+							print(string.format("[MachineScreens] %d istek gönderildi, %ds bekleniyor...", sent, ROUND_DELAY))
+						end
+						task.wait(ROUND_DELAY)
+					end
+				end)
+				if not ok then warn("[MachineScreens] hata:", err) end
+				flags.machines.done = true
+			end)
+
+			waitForFlags(flags)
+		end
+
+		local okPre, errPre = pcall(function()
+			local pid = game.PlaceId
+local isBGSI = (pid == 85896571713843) -- Bubble Gum Simulator Infinity
+local isPS99 = (pid == 8737899170)      -- Pet Simulator 99
+
+			-- Fallback: path tespiti
+			if not isBGSI and not isPS99 then
+				local RS = game:GetService("ReplicatedStorage")
+				if RS:FindFirstChild("Shared")
+					and RS.Shared:FindFirstChild("Framework")
+					and RS.Shared.Framework:FindFirstChild("Network")
+					and RS.Shared.Framework.Network:FindFirstChild("Remote") then
+					isBGSI = true
+				elseif RS:FindFirstChild("Library") then
+					isPS99 = true
+				end
+			end
+
+			if isBGSI then
+				warn("[PreSave] BGSI algılandı -> Pet modelleri çekiliyor...")
+				runBGSI_Pets()
+			elseif isPS99 then
+				warn("[PreSave] PS99 algılandı -> PetModels + MachineScreens çekiliyor...")
+				runPS99_PetModelsAndMachines()
+			else
+				warn("[PreSave] Bu oyun için özel pre-save yok. GameId:", tostring(gid))
+			end
+		end)
+
+		if not okPre then
+			warn("[PreSave] Hata:", errPre)
+		end
+	end
+
 	local ok, err = xpcall(save_game, function(err)
 		return debug.traceback(err)
 	end)
@@ -7448,7 +8061,7 @@ Tell your executor's developers.
 						warn("❌ Webhook hatası:", err)
 					end
 				end)
-				end -- OPTIONS.Webhook
+				end -- elapse_t .Webhook
 
 				task.wait(Log10 * 2 + ExtraTime)
 			else
