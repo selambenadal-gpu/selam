@@ -1872,7 +1872,7 @@ XML_Encoders = {
 		return "<axes>" .. countBits(raw.X, raw.Y, raw.Z) .. "</axes>"
 	end,
 
-	BinaryString = function(raw) -- ! only Angelus raw == nil if such edge-case exists (note it)
+	BinaryString = function(raw) -- ! only add raw == nil if such edge-case exists (note it)
 		return raw == "" and "" or base64encode(raw)
 	end,
 
@@ -4649,19 +4649,28 @@ local function synsaveinstance(...)
 			end
 		end
 
+		local saveFolder = "AngelusDecompiles"
+		pcall(function()
+			if makefolder and not (isfolder and isfolder(saveFolder)) then
+				makefolder(saveFolder)
+			end
+		end)
+
 		if FilePath then
+			local base = string.match(placename, "([^/\\]+)$") or placename
+			placename = saveFolder .. "/" .. base
 		elseif OPTIONS.AvoidFileOverwrite and isfile then
 			local counter = 0
-			local temp = placename
+			local temp = saveFolder .. "/" .. placename
 
 			while isfile(temp .. filetype) do
 				counter += 1
-				temp = placename .. "(" .. counter .. ")"
+				temp = saveFolder .. "/" .. placename .. "(" .. counter .. ")"
 			end
 
 			placename = temp .. filetype
 		else
-			placename = placename .. filetype
+			placename = saveFolder .. "/" .. placename .. filetype
 		end
 
 		if GLOBAL_ENV[placename] then -- ? AvoidFileOverwrite kinda messes with this, but shouldn't be an issue
