@@ -7720,10 +7720,26 @@ Tell your executor's developers.
 
 		local okPre, errPre = pcall(function()
 			local pid = game.PlaceId
-local isBGSI = (pid == 85896571713843) -- Bubble Gum Simulator Infinity
-local isPS99 = (pid == 8737899170)      -- Pet Simulator 99
+			local isBGSI = (pid == 85896571713843) -- Bubble Gum Simulator Infinity
+			local isPS99 = (pid == 8737899170)      -- Pet Simulator 99
+			local ps99PlaceFile = nil
 
-			-- Fallback: path tespiti
+			local function readPS99PlaceFile()
+				local RS = game:GetService("ReplicatedStorage")
+				local lib = RS:FindFirstChild("Library")
+				local modules = lib and lib:FindFirstChild("Modules")
+				local placeFileInst = modules and (modules:FindFirstChild("PlaceFile") or modules:FindFirstChild("Placefile"))
+				if not (placeFileInst and placeFileInst:IsA("ModuleScript")) then
+					return nil
+				end
+				local okPF, pf = pcall(require, placeFileInst)
+				if okPF and type(pf) == "table" then
+					return pf
+				end
+				return nil
+			end
+
+			-- Fallback: path/module tespiti
 			if not isBGSI and not isPS99 then
 				local RS = game:GetService("ReplicatedStorage")
 				if RS:FindFirstChild("Shared")
@@ -7731,19 +7747,87 @@ local isPS99 = (pid == 8737899170)      -- Pet Simulator 99
 					and RS.Shared.Framework:FindFirstChild("Network")
 					and RS.Shared.Framework.Network:FindFirstChild("Remote") then
 					isBGSI = true
-				elseif RS:FindFirstChild("Library") then
-					isPS99 = true
+				else
+					local pf = readPS99PlaceFile()
+					if pf then
+						-- PS99 PlaceFile imzasi: icerige gore dogrula (sadece isim/place id degil)
+						local looksLikePS99 = pf.LocalPlaceName ~= nil
+							or pf.LocalPlaceTypeNumber ~= nil
+							or pf.IsWorld1 ~= nil
+							or pf.IsWorld2 ~= nil
+							or pf.IsAnyWorld ~= nil
+							or pf.IsTradingPlaza ~= nil
+							or pf.LocalPlaceId ~= nil
+						if looksLikePS99 then
+							isPS99 = true
+							ps99PlaceFile = pf
+						end
+					else
+						local lib = RS:FindFirstChild("Library")
+						if lib then
+							-- Eski/genel fallback: PS99 benzeri Library yapisi
+							isPS99 = true
+						end
+					end
 				end
 			end
 
+			-- Place ID ile PS99 bulunduysa bile PlaceFile icerigini oku (hangi world/place oldugunu anlamak icin)
+			if isPS99 and ps99PlaceFile == nil then
+				ps99PlaceFile = readPS99PlaceFile()
+			end
+
 			if isBGSI then
-				warn("[PreSave] BGSI algılandı -> Pet modelleri çekiliyor...")
+				warn("[PreSave] BGSI algilandi -> Pet modelleri cekiliyor...")
 				runBGSI_Pets()
 			elseif isPS99 then
-				warn("[PreSave] PS99 algılandı -> PetModels + MachineScreens çekiliyor...")
-				runPS99_PetModelsAndMachines()
+				local placeName = "Unknown"
+				local isAnyWorld = nil
+				local isTrading = nil
+
+				if ps99PlaceFile then
+					placeName = tostring(ps99PlaceFile.LocalPlaceName or placeName)
+
+					if type(ps99PlaceFile.IsAnyWorld) == "function" then
+						local okW, v = pcall(ps99PlaceFile.IsAnyWorld)
+						isAnyWorld = okW and v or false
+					elseif type(ps99PlaceFile.IsAnyWorld) == "boolean" then
+						isAnyWorld = ps99PlaceFile.IsAnyWorld
+					else
+						isAnyWorld = (ps99PlaceFile.IsWorld1 == true)
+							or (ps99PlaceFile.IsWorld2 == true)
+							or (ps99PlaceFile.IsWorld3 == true)
+							or (ps99PlaceFile.IsWorld4 == true)
+					end
+
+					if type(ps99PlaceFile.IsAnyTrading) == "function" then
+						local okT, v = pcall(ps99PlaceFile.IsAnyTrading)
+						isTrading = okT and v or false
+					elseif type(ps99PlaceFile.IsTradingPlaza) == "boolean" then
+						isTrading = ps99PlaceFile.IsTradingPlaza
+					end
+				end
+
+				-- PlaceFile icerigine gore karar: ayni oyun/ID olsa bile her place'te PetModels/MachineScreens olmayabilir.
+				local shouldRunPetStuff
+				if ps99PlaceFile then
+					-- World'lerde calistir; trading/plaza vb. non-world yerlerde atla.
+					shouldRunPetStuff = (isAnyWorld == true)
+				else
+					-- PlaceFile okunamadiysa eski davranis (geriye donuk uyum).
+					shouldRunPetStuff = true
+				end
+
+				if shouldRunPetStuff then
+					warn(string.format("[PreSave] PS99 algilandi (Place=%s, AnyWorld=%s, Trading=%s) -> PetModels + MachineScreens cekiliyor...",
+						placeName, tostring(isAnyWorld), tostring(isTrading)))
+					runPS99_PetModelsAndMachines()
+				else
+					warn(string.format("[PreSave] PS99 algilandi (Place=%s, AnyWorld=%s, Trading=%s) -> bu place'te PetModels/MachineScreens atlandi.",
+						placeName, tostring(isAnyWorld), tostring(isTrading)))
+				end
 			else
-				warn("[PreSave] Bu oyun için özel pre-save yok. GameId:", tostring(gid))
+				warn("[PreSave] Bu oyun icin ozel pre-save yok. GameId:", tostring(game.PlaceId))
 			end
 		end)
 
