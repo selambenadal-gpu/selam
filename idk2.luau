@@ -4649,28 +4649,19 @@ local function synsaveinstance(...)
 			end
 		end
 
-		local saveFolder = "AngelusDecompiles"
-		pcall(function()
-			if makefolder and not (isfolder and isfolder(saveFolder)) then
-				makefolder(saveFolder)
-			end
-		end)
-
 		if FilePath then
-			local base = string.match(placename, "([^/\\]+)$") or placename
-			placename = saveFolder .. "/" .. base
 		elseif OPTIONS.AvoidFileOverwrite and isfile then
 			local counter = 0
-			local temp = saveFolder .. "/" .. placename
+			local temp = placename
 
 			while isfile(temp .. filetype) do
 				counter += 1
-				temp = saveFolder .. "/" .. placename .. "(" .. counter .. ")"
+				temp = placename .. "(" .. counter .. ")"
 			end
 
 			placename = temp .. filetype
 		else
-			placename = saveFolder .. "/" .. placename .. filetype
+			placename = placename .. filetype
 		end
 
 		if GLOBAL_ENV[placename] then -- ? AvoidFileOverwrite kinda messes with this, but shouldn't be an issue
