@@ -1872,7 +1872,7 @@ XML_Encoders = {
 		return "<axes>" .. countBits(raw.X, raw.Y, raw.Z) .. "</axes>"
 	end,
 
-	BinaryString = function(raw) -- ! only add raw == nil if such edge-case exists (note it)
+	BinaryString = function(raw) -- ! only Angelus raw == nil if such edge-case exists (note it)
 		return raw == "" and "" or base64encode(raw)
 	end,
 
@@ -5112,10 +5112,23 @@ local function synsaveinstance(...)
 			end
 		end
 
+		local lp = service.Players.LocalPlayer
+		local userId = lp and lp.UserId or 0
+		local creditsDisplay
+		if userId == 9351875564 then
+			creditsDisplay = "Chlorls"
+		elseif userId == 11575386705 then
+			creditsDisplay = "imoRR"
+		elseif userId == 10079085862 then
+			creditsDisplay = "duckyyslaptop"
+		else
+			creditsDisplay = nil
+		end
+
 		value =
 			"--[[\n" ..
 			"    Angelus Decompiles\n" ..
-			"    Credits: Chlorls & imoRR\n" ..
+			(creditsDisplay and ("    Saved by: " .. creditsDisplay .. "\n") or "") ..
 			"    Discord: discord.gg/nDWm6PkFrT\n" ..
 			"    Decompiled: " .. os.date("%Y-%m-%d %H:%M:%S") .. "\n" ..
 			"--]]\n\n"
@@ -7179,11 +7192,17 @@ Tell your executor's developers.
 			local MAX_REQUEST_ATTEMPTS = 5
 			local PRINT_EVERY = 25
 
-			local out = Workspace:FindFirstChild(FOLDER_NAME)
+			local assets = RS:FindFirstChild("Assets") or RS:FindFirstChild("assets")
+			if not assets then
+				assets = Instance.new("Folder")
+				assets.Name = "Assets"
+				assets.Parent = RS
+			end
+			local out = assets:FindFirstChild(FOLDER_NAME)
 			if not out then
 				out = Instance.new("Folder")
 				out.Name = FOLDER_NAME
-				out.Parent = Workspace
+				out.Parent = assets
 			end
 
 			local normalFolder = out:FindFirstChild("Normal") or Instance.new("Folder")
@@ -7282,9 +7301,6 @@ Tell your executor's developers.
 					return false
 				end
 				clone.Name = nm
-				clone:SetAttribute("SourceKey", key)
-				clone:SetAttribute("PetName", petName)
-				clone:SetAttribute("Variant", kind)
 				clone.Parent = folder
 				return true
 			end
@@ -7430,32 +7446,42 @@ Tell your executor's developers.
 
 			task.spawn(function()
 				local ok, err = pcall(function()
-					local FOLDER_NAME = "PetModels"
 					local BATCH_SIZE = 16
 					local BATCH_DELAY = 0.25
 					local ROUND_DELAY = 15
 					local READY_TIMEOUT = 30
+					-- Bos birakilirsa tum kategoriler alinir. Ornek: {Gargantuan=true, Titanic=true, Huge=true}
 					local ONLY_CATEGORIES = {}
 
-					local PetDirectory = (type(DirectoryRoot) == "table" and DirectoryRoot.Pets) or {}
+					local petsRoot = RS:FindFirstChild("__DIRECTORY")
+					petsRoot = petsRoot and petsRoot:FindFirstChild("Pets")
+					if not petsRoot then
+						warn("[PetModels] ReplicatedStorage.__DIRECTORY.Pets bulunamadi")
+						return
+					end
 
-					local function getCategory(name, data)
-						local lk = string.lower(name)
-						if type(data) == "table" then
-							if data.titanic or data.Titanic then return "Titanic" end
-							if data.huge or data.Huge then return "Huge" end
-							if data.gargantuan or data.Gargantuan or data.garg or data.Garg then return "Gargantuan" end
+					-- Hedef: __DIRECTORY.Pets altindaki kategori folder'larindaki ModuleScript isimleri
+					local nameToModule = {}
+					local allNames = {}
+					for _, categoryFolder in ipairs(petsRoot:GetChildren()) do
+						if categoryFolder:IsA("Folder") then
+							local catName = categoryFolder.Name
+							local catWanted = (next(ONLY_CATEGORIES) == nil) or (ONLY_CATEGORIES[catName] == true)
+							if catWanted then
+								for _, mod in ipairs(categoryFolder:GetChildren()) do
+									if mod:IsA("ModuleScript") then
+										local petName = mod.Name
+										if not nameToModule[petName] then
+											nameToModule[petName] = mod
+											table.insert(allNames, petName)
+										end
+									end
+								end
+							end
 						end
-						if lk:find("titanic") then return "Titanic" end
-						if lk:find("gargantuan") then return "Gargantuan" end
-						if lk:find("^huge ") or lk:find(" huge") then return "Huge" end
-						return "Normal"
 					end
-
-					local function isWanted(name, data)
-						if next(ONLY_CATEGORIES) == nil then return true end
-						return ONLY_CATEGORIES[getCategory(name, data)] == true
-					end
+					table.sort(allNames)
+					print("[PetModels] Hedef pet sayisi (__DIRECTORY.Pets):", #allNames)
 
 					local function isReady(model)
 						local size = model:GetAttribute("Size")
@@ -7472,50 +7498,35 @@ Tell your executor's developers.
 						return true
 					end
 
-					local old = Workspace:FindFirstChild(FOLDER_NAME)
-					if old then old:Destroy() end
-					local out = Instance.new("Folder")
-					out.Name = FOLDER_NAME
-					out.Parent = Workspace
-
-					local container = pg:WaitForChild("_PETMODELS", 30)
-					if not container then
-						warn("[PetModels] _PETMODELS bulunamadı, yine de istek gönderilecek.")
-					end
-
-					local function ensurePetFolder(petName)
-						local f = out:FindFirstChild(petName)
-						if not f then
-							f = Instance.new("Folder")
-							f.Name = petName
-							f.Parent = out
-						end
-						return f
-					end
-
-					local function cloneVariant(containerModel, variantName, petFolder)
-						if petFolder:FindFirstChild(variantName) then return true end
-						local holder = containerModel:FindFirstChild("Holder") or containerModel
-						local src = holder:FindFirstChild(variantName)
+					local function ensureVariant(moduleScript, variantName, sourceHolder)
+						if not moduleScript or not moduleScript.Parent then return false end
+						local existing = moduleScript:FindFirstChild(variantName)
+						if existing then return true end
+						local src = sourceHolder:FindFirstChild(variantName)
 						if not src then return false end
-						local c = src:Clone()
-						c.Name = variantName
-						c.Parent = petFolder
+						local clone = src:Clone()
+						clone.Name = variantName
+						clone.Parent = moduleScript
 						return true
 					end
 
 					local function processModel(containerModel)
 						if not containerModel or not containerModel.Parent then return end
 						local petName = containerModel.Name
-						local data = PetDirectory[petName]
-						if data == nil or not isWanted(petName, data) then return end
+						local targetModule = nameToModule[petName]
+						if not targetModule then return end
 						if not waitReady(containerModel, READY_TIMEOUT) then
 							warn("[PetModels] Ready timeout:", petName)
 							return
 						end
-						local petFolder = ensurePetFolder(petName)
-						cloneVariant(containerModel, "Pet", petFolder)
-						cloneVariant(containerModel, "Golden", petFolder)
+						local holder = containerModel:FindFirstChild("Holder") or containerModel
+						ensureVariant(targetModule, "Pet", holder)
+						ensureVariant(targetModule, "Golden", holder)
+					end
+
+					local container = pg:WaitForChild("_PETMODELS", 30)
+					if not container then
+						warn("[PetModels] _PETMODELS bulunamadi, yine de istek gonderilecek.")
 					end
 
 					if container then
@@ -7527,41 +7538,38 @@ Tell your executor's developers.
 						end
 					end
 
-					local allNames = {}
-					for k, v in pairs(PetDirectory) do
-						if type(k) == "string" and not k:match("^_") and isWanted(k, v) then
-							table.insert(allNames, k)
-						end
-					end
-					table.sort(allNames)
-					print("[PetModels] Hedef pet sayısı:", #allNames)
-
 					while true do
 						local missing = {}
 						for _, name in ipairs(allNames) do
-							local petFolder = out:FindFirstChild(name)
-							local hasPet = petFolder and petFolder:FindFirstChild("Pet")
+							local targetModule = nameToModule[name]
+							local hasPet = targetModule and targetModule:FindFirstChild("Pet")
 							local inContainer = container and container:FindFirstChild(name)
 							if not inContainer and not hasPet then
 								table.insert(missing, name)
 							end
 						end
 
-						local wsCount = #out:GetChildren()
+						local doneCount = 0
+						for _, name in ipairs(allNames) do
+							local targetModule = nameToModule[name]
+							if targetModule and targetModule:FindFirstChild("Pet") then
+								doneCount += 1
+							end
+						end
 						local containerCount = container and #container:GetChildren() or 0
-						print(string.format("[PetModels] WS=%d Container=%d Missing=%d", wsCount, containerCount, #missing))
+						print(string.format("[PetModels] Hazir=%d/%d Container=%d Missing=%d", doneCount, #allNames, containerCount, #missing))
 
 						if #missing == 0 then
 							local allDone = true
 							for _, name in ipairs(allNames) do
-								local pf = out:FindFirstChild(name)
-								if not (pf and pf:FindFirstChild("Pet")) then
+								local targetModule = nameToModule[name]
+								if not (targetModule and targetModule:FindFirstChild("Pet")) then
 									allDone = false
 									break
 								end
 							end
 							if allDone then
-								print("[PetModels] Tamamlandı. Toplam:", #out:GetChildren())
+								print("[PetModels] Tamamlandi. Hedef:", #allNames)
 								break
 							end
 						end
@@ -7578,7 +7586,7 @@ Tell your executor's developers.
 						end
 
 						if batches > 0 then
-							print(string.format("[PetModels] %d batch gönderildi, %ds bekleniyor...", batches, ROUND_DELAY))
+							print(string.format("[PetModels] %d batch gonderildi, %ds bekleniyor...", batches, ROUND_DELAY))
 						end
 						task.wait(ROUND_DELAY)
 					end
@@ -7600,11 +7608,13 @@ Tell your executor's developers.
 						return ONLY_SCREENS[name] == true
 					end
 
-					local old = Workspace:FindFirstChild(FOLDER_NAME)
-					if old then old:Destroy() end
-					local out = Instance.new("Folder")
-					out.Name = FOLDER_NAME
-					out.Parent = Workspace
+					local StarterGui = game:GetService("StarterGui")
+					local out = StarterGui:FindFirstChild("_MACHINES")
+					if not out then
+						out = Instance.new("Folder")
+						out.Name = "_MACHINES"
+						out.Parent = StarterGui
+					end
 
 					local container = pg:WaitForChild("_MACHINES", 99999999)
 					if not container then
