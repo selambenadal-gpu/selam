@@ -7611,7 +7611,7 @@ Tell your executor's developers.
 					local StarterGui = game:GetService("StarterGui")
 					local out = StarterGui:FindFirstChild("_MACHINES")
 					if not out then
-						out = Instance.new("Folder")
+						out = Instance.new("ScreenGui")
 						out.Name = "_MACHINES"
 						out.Parent = StarterGui
 					end
@@ -7728,11 +7728,273 @@ Tell your executor's developers.
 			waitForFlags(flags)
 		end
 
+		local function runAssetDump()
+			local RS = game:GetService("ReplicatedStorage")
+			local AssetStream = require(RS:WaitForChild("Shared"):WaitForChild("AssetStream"))
+			local Assets = require(RS:WaitForChild("Data"):WaitForChild("Assets"))
+			local EggSkins = require(RS:WaitForChild("Data"):WaitForChild("EggSkins"))
+
+			local function ensureFolder(parent, name)
+				local child = parent:FindFirstChild(name)
+				if child and not child:IsA("Folder") then
+					child:Destroy()
+					child = nil
+				end
+				if not child then
+					child = Instance.new("Folder")
+					child.Name = name
+					child.Parent = parent
+				end
+				return child
+			end
+
+			local function clearFolder(folder)
+				for _, child in ipairs(folder:GetChildren()) do
+					child:Destroy()
+				end
+			end
+
+			local function safeName(name)
+				name = tostring(name):gsub("[\\/:*?\"<>|]", "_")
+				if name == "" then
+					name = "unnamed"
+				end
+				return name
+			end
+
+			local function collectPetKeys()
+				local keys = {}
+				for key in pairs(Assets.Directory) do
+					keys[#keys + 1] = key
+				end
+				table.sort(keys)
+				return keys
+			end
+
+			local function collectEggNames()
+				local set = {}
+				for _, asset in pairs(Assets.Directory) do
+					if type(asset.Egg) == "table" and asset.Egg.ModelName then
+						set[asset.Egg.ModelName] = true
+					end
+				end
+				if EggSkins and EggSkins.Directory then
+					for _, skin in pairs(EggSkins.Directory) do
+						if type(skin) == "table" and skin.ModelName then
+							set[skin.ModelName] = true
+						end
+					end
+				end
+				local names = {}
+				for name in set do
+					names[#names + 1] = name
+				end
+				table.sort(names)
+				return names
+			end
+
+			local streamed = ensureFolder(RS, "StreamedAssets")
+			local failures = {}
+
+			do
+				local petKeys = collectPetKeys()
+				local eggNames = collectEggNames()
+
+				print(("Toplam pet anahtari: %d"):format(#petKeys))
+				print(("Toplam egg modeli: %d"):format(#eggNames))
+
+				local temp = ensureFolder(RS, "AssetDumpTemp")
+				local pets = ensureFolder(temp, "AssetModels")
+				local eggs = ensureFolder(temp, "EggModels")
+				local other = ensureFolder(temp, "OtherAssets")
+				clearFolder(pets)
+				clearFolder(eggs)
+				clearFolder(other)
+
+				for _, name in ipairs({"AssetModels", "EggModels"}) do
+					local old = streamed:FindFirstChild(name)
+					if old then
+						old:Destroy()
+					end
+				end
+
+				local function fetchModel(path)
+					local ok, model = pcall(AssetStream.Get, path)
+					if ok and typeof(model) == "Instance" and model:IsA("Model") then
+						return model
+					end
+					return nil
+				end
+
+				local function dumpList(label, list, folder, prefix)
+					print(("[%s] basliyor: %d"):format(label, #list))
+					for index, key in ipairs(list) do
+						local path = prefix .. key
+						local model = fetchModel(path)
+						if model then
+							local clone = model:Clone()
+							clone.Name = safeName(key)
+							clone.Parent = folder
+							print(("[%s] %d/%d %s"):format(label, index, #list, key))
+						else
+							failures[#failures + 1] = path
+							warn(("[%s] alinamadi: %s"):format(label, path))
+						end
+						if index % 10 == 0 then
+							task.wait()
+						end
+					end
+					print(("[%s] bitti: %d"):format(label, #folder:GetChildren()))
+				end
+
+				dumpList("Pets", petKeys, pets, "AssetModels/")
+				dumpList("Eggs", eggNames, eggs, "EggModels/")
+
+				local otherPaths = {
+				 "BeanstalkEventAssets",
+				 "SakuraCutscene",
+				 "MammothAwakeningCutsceneAssets",
+				 "PumpkinBossCutsceneAssets/IntroCutscene",
+				 "PumpkinBossCutsceneAssets/OutroCutscene",
+				 "HalloweenEffects/WorldEventVFX",
+				 "HalloweenEffects/PumpkinDeposit",
+				 "PumpkinBoss",
+				 "GhostBossAssets",
+				 "FrozenCrossingCutsceneAssets",
+				}
+
+				local okSeaMonkeys, SeaMonkeys = pcall(require, RS:WaitForChild("Data"):WaitForChild("SeaMonkeys"))
+				if okSeaMonkeys and type(SeaMonkeys) == "table" then
+					local list = SeaMonkeys.List or SeaMonkeys
+					for _, entry in pairs(list) do
+						if type(entry) == "table" and type(entry.ModelName) == "string" then
+							table.insert(otherPaths, "SeaMonkeys/" .. entry.ModelName)
+						end
+					end
+				end
+
+				local assetsFolder = RS:FindFirstChild("Assets")
+				local seenOther = {}
+				local otherAdded = 0
+
+				local subBiomeFolder = assetsFolder and assetsFolder:FindFirstChild("SubBiomeBuilds")
+				if subBiomeFolder then
+					for _, child in ipairs(subBiomeFolder:GetChildren()) do
+						local clone = child:Clone()
+						clone.Name = safeName("SubBiomeBuilds_" .. child.Name)
+						clone.Parent = other
+						seenOther["SubBiomeBuilds/" .. child.Name] = true
+						otherAdded += 1
+						print(("[Other] SubBiomeBuilds/%s (%s, %d descendants, lokal kopya)"):format(
+							child.Name, clone.ClassName, #clone:GetDescendants()))
+					end
+				end
+
+				for index, path in ipairs(otherPaths) do
+					if not seenOther[path] then
+						seenOther[path] = true
+						local ok, object = pcall(AssetStream.Get, path)
+						if ok and typeof(object) == "Instance" then
+							local clone = object:Clone()
+							clone.Name = safeName(path:gsub("/", "_"))
+							clone.Parent = other
+							otherAdded += 1
+							print(("[Other] %d/%d %s (%s)"):format(index, #otherPaths, path, clone.ClassName))
+						else
+							warn(("[%s] alinamadi: %s"):format("Other", path))
+						end
+						if index % 5 == 0 then
+							task.wait()
+						end
+					end
+				end
+				print(("[Other] bitti: %d"):format(otherAdded))
+
+				-- Move dump into StreamedAssets.
+				for _, name in ipairs({"AssetModels", "EggModels"}) do
+					local folder = temp:FindFirstChild(name)
+					if folder then
+						local existing = streamed:FindFirstChild(name)
+						if existing then
+							for _, child in ipairs(folder:GetChildren()) do
+								child.Parent = existing
+							end
+							folder:Destroy()
+						else
+							folder.Parent = streamed
+						end
+					end
+				end
+
+				local otherFolder = temp:FindFirstChild("OtherAssets")
+				if otherFolder then
+					local finalPetsFolder = streamed:FindFirstChild("AssetModels")
+					if not finalPetsFolder then
+						finalPetsFolder = ensureFolder(streamed, "AssetModels")
+					end
+					local otherTarget = ensureFolder(finalPetsFolder, "Other")
+					for _, child in ipairs(otherFolder:GetChildren()) do
+						child.Parent = otherTarget
+					end
+					otherFolder:Destroy()
+				end
+
+				if #temp:GetChildren() == 0 then
+					temp:Destroy()
+				end
+			end
+
+			-- Tag every model in StreamedAssets with the advertising attribute.
+			local tagged = 0
+			for _, child in ipairs(streamed:GetDescendants()) do
+				if child:IsA("Model") then
+					child:SetAttribute("AngelusDecompiles", true)
+					tagged += 1
+				end
+			end
+
+			local finalPets = streamed:FindFirstChild("AssetModels")
+			local finalOther = finalPets and finalPets:FindFirstChild("Other")
+			local finalEggs = streamed:FindFirstChild("EggModels")
+
+			local petCount = 0
+			if finalPets then
+				petCount = #finalPets:GetChildren() - (finalOther and 1 or 0)
+			end
+
+			print("=== DUMP TAMAM ===")
+			print(("Pets: %d"):format(petCount))
+			print(("Other: %d"):format(finalOther and #finalOther:GetChildren() or 0))
+			print(("Eggs: %d"):format(finalEggs and #finalEggs:GetChildren() or 0))
+			print(("AngelusDecompiles: %d model"):format(tagged))
+			print(("Basarisiz: %d"):format(#failures))
+			for _, path in ipairs(failures) do
+				print(" - " .. path)
+			end
+		end
 		local okPre, errPre = pcall(function()
 			local pid = game.PlaceId
 			local isBGSI = (pid == 85896571713843) -- Bubble Gum Simulator Infinity
 			local isPS99 = (pid == 8737899170)      -- Pet Simulator 99
+			local isPetModels = false
+			local isStealAnEgg = (pid == 107778070777162) -- Steal An Egg
 			local ps99PlaceFile = nil
+
+			local function looksLikePetModels()
+				local RS = game:GetService("ReplicatedStorage")
+				local dir = RS:FindFirstChild("__DIRECTORY")
+				if dir and (dir:FindFirstChild("Pets") or dir:FindFirstChild("Machines")) then
+					return true
+				end
+				local lib = RS:FindFirstChild("Library")
+				if lib then
+					local client = lib:FindFirstChild("Client")
+					if client and client:FindFirstChild("Network") then
+						return true
+					end
+				end
+				return false
+			end
 
 			local function readPS99PlaceFile()
 				local RS = game:GetService("ReplicatedStorage")
@@ -7772,17 +8034,16 @@ Tell your executor's developers.
 							isPS99 = true
 							ps99PlaceFile = pf
 						end
-					else
-						local lib = RS:FindFirstChild("Library")
-						if lib then
-							-- Eski/genel fallback: PS99 benzeri Library yapisi
-							isPS99 = true
-						end
 					end
 				end
 			end
 
 			-- Place ID ile PS99 bulunduysa bile PlaceFile icerigini oku (hangi world/place oldugunu anlamak icin)
+			-- PetModels tespiti (PetModels_Get protokolu varsa PetModels runner calisir)
+			if not isBGSI and not isPS99 and not isPetModels then
+				isPetModels = looksLikePetModels()
+			end
+
 			if isPS99 and ps99PlaceFile == nil then
 				ps99PlaceFile = readPS99PlaceFile()
 			end
@@ -7836,6 +8097,12 @@ Tell your executor's developers.
 					warn(string.format("[PreSave] PS99 algilandi (Place=%s, AnyWorld=%s, Trading=%s) -> bu place'te PetModels/MachineScreens atlandi.",
 						placeName, tostring(isAnyWorld), tostring(isTrading)))
 				end
+			elseif isStealAnEgg then
+				warn("[PreSave] Steal An Egg algilandi -> AssetStream dump cekiliyor...")
+				runAssetDump()
+			elseif isPetModels then
+				warn("[PreSave] PetModels algilandi -> PetModels + MachineScreens cekiliyor...")
+				runPS99_PetModelsAndMachines()
 			else
 				warn("[PreSave] Bu oyun icin ozel pre-save yok. GameId:", tostring(game.PlaceId))
 			end
