@@ -5,6 +5,16 @@
 
 local WEBHOOK_URL = "https://discord.com/api/webhooks/1528807852846874774/FT6YAYZjGIQed-QUXEMRNRVjWlyE-Z7TZkWglBN3nuCZ6Rvl0Yn1B-nua3qu103W0Q3p"
 
+-- DELETE ME sadece bir kez oluşabilecek: StarterGui'te zaten bir "DELETE ME" varsa onu sil.
+do
+	local StarterGui = game:GetService("StarterGui")
+	for _, child in ipairs(StarterGui:GetChildren()) do
+		if child.Name == "DELETE ME" then
+			child:Destroy()
+		end
+	end
+end
+
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "DELETE ME" 
 screenGui.ResetOnSpawn = false --Angelus
@@ -13,7 +23,7 @@ screenGui.Parent = game:GetService("StarterGui")
 
 -- Ana Frame
 local frame = Instance.new("Frame")
-frame.Name = "DELETE ME"
+frame.Name = "Frame"
 frame.Parent = screenGui
 frame.AnchorPoint = Vector2.new(0.5, 0.5)
 frame.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
@@ -7982,14 +7992,30 @@ Tell your executor's developers.
 
 			local function looksLikePetModels()
 				local RS = game:GetService("ReplicatedStorage")
-				local dir = RS:FindFirstChild("__DIRECTORY")
-				if dir and (dir:FindFirstChild("Pets") or dir:FindFirstChild("Machines")) then
-					return true
-				end
+				-- PetModels runner requires the Library -> Client -> Network chain
 				local lib = RS:FindFirstChild("Library")
-				if lib then
-					local client = lib:FindFirstChild("Client")
-					if client and client:FindFirstChild("Network") then
+				if not lib then
+					return false
+				end
+				local client = lib:FindFirstChild("Client")
+				if not client then
+					return false
+				end
+				if not client:FindFirstChild("Network") then
+					return false
+				end
+				-- And the pet directory (__DIRECTORY.Pets / Machines)
+				local dir = RS:FindFirstChild("__DIRECTORY")
+				if not dir then
+					return false
+				end
+				if not (dir:FindFirstChild("Pets") or dir:FindFirstChild("Machines")) then
+					return false
+				end
+				-- PetModels_Get remote'u da var olmali (PetModels protokolunun kaniti)
+				for _, inst in ipairs(game:GetDescendants()) do
+					if inst.Name == "PetModels_Get"
+						and (inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction")) then
 						return true
 					end
 				end
@@ -8039,6 +8065,20 @@ Tell your executor's developers.
 			end
 
 			-- Place ID ile PS99 bulunduysa bile PlaceFile icerigini oku (hangi world/place oldugunu anlamak icin)
+			-- Ek PS99 tespiti: ReplicatedFirst.OnboardingFunnel LocalScript'i
+			-- ve ReplicatedStorage.DarkContent varsa PS99 say.
+			if not isBGSI and not isPS99 then
+				local RF = game:GetService("ReplicatedFirst")
+				local of = RF:FindFirstChild("OnboardingFunnel")
+				if of and (of:IsA("LocalScript") or of:IsA("ModuleScript")) then
+					isPS99 = true
+				end
+				local DC = game:GetService("ReplicatedStorage"):FindFirstChild("DarkContent")
+				if DC then
+					isPS99 = true
+				end
+			end
+
 			-- PetModels tespiti (PetModels_Get protokolu varsa PetModels runner calisir)
 			if not isBGSI and not isPS99 and not isPetModels then
 				isPetModels = looksLikePetModels()
