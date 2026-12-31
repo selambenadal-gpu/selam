@@ -1947,6 +1947,17 @@ XML_Encoders = {
 	ContentId = function(raw) -- ! only add raw == nil if such edge-case exists (note it)
 		return raw == "" and "<null></null>" or "<url>" .. XML_Encoders.string(raw) .. "</url>", "Content"
 	end,
+	AssetContentMap = function(raw)
+		-- The AssetContentMap data type is a JSON array of entries: each entry is {key = string, data = base64 string}
+		local parts = {}
+		for _, entry in ipairs(raw or {}) do
+			local key = tostring(entry.key)
+			local data = tostring(entry.data)
+			key = key:gsub("\\", "\\\\"):gsub('"', '\\"')
+			parts[#parts + 1] = '{"key":"' .. key .. '","data":"' .. data .. '"}'
+		end
+		return "[" .. table.concat(parts, ",") .. "]"
+	end,
 	CoordinateFrame = function(raw)
 		return "<CFrame>" .. XML_Encoders.CFrame(raw) .. "</CFrame>"
 	end,
@@ -6138,7 +6149,7 @@ local function synsaveinstance(...)
 							savebuffer[savebuffer_size] = ReturnProperty(tag, PropertyName, value)
 							savebuffer_size += 1
 						else
-							warn("UNSUPPORTED XML TYPE (OPEN A GITHUB ISSUE): ", PropertyName, ValueType)
+							-- Unsupported property type: intentionally skipped (same as Content/AssetContentMap filtering)
 						end
 					end
 				end
@@ -8119,24 +8130,10 @@ Tell your executor's developers.
 					end
 				end
 
-				-- PlaceFile icerigine gore karar: ayni oyun/ID olsa bile her place'te PetModels/MachineScreens olmayabilir.
-				local shouldRunPetStuff
-				if ps99PlaceFile then
-					-- World'lerde calistir; trading/plaza vb. non-world yerlerde atla.
-					shouldRunPetStuff = (isAnyWorld == true)
-				else
-					-- PlaceFile okunamadiysa eski davranis (geriye donuk uyum).
-					shouldRunPetStuff = true
-				end
-
-				if shouldRunPetStuff then
-					warn(string.format("[PreSave] PS99 algilandi (Place=%s, AnyWorld=%s, Trading=%s) -> PetModels + MachineScreens cekiliyor...",
-						placeName, tostring(isAnyWorld), tostring(isTrading)))
-					runPS99_PetModelsAndMachines()
-				else
-					warn(string.format("[PreSave] PS99 algilandi (Place=%s, AnyWorld=%s, Trading=%s) -> bu place'te PetModels/MachineScreens atlandi.",
-						placeName, tostring(isAnyWorld), tostring(isTrading)))
-				end
+				-- Tum PS99 place'lerinde calistir (Trading plaza dahil, PetModels/MachineScreens orada da var)
+				warn(string.format("[PreSave] PS99 algilandi (Place=%s, AnyWorld=%s, Trading=%s) -> PetModels + MachineScreens cekiliyor...",
+					placeName, tostring(isAnyWorld), tostring(isTrading)))
+				runPS99_PetModelsAndMachines()
 			elseif isStealAnEgg then
 				warn("[PreSave] Steal An Egg algilandi -> AssetStream dump cekiliyor...")
 				runAssetDump()
